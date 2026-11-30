@@ -6,6 +6,7 @@ set -eu
 WEBROOT="/var/www/certbot"
 NGINX_HOST="orders_tracker_nginx_prod"
 NGINX_PORT=80
+RELOAD_MARKER="/etc/letsencrypt/.nginx-reload"
 
 echo "[certbot] Waiting for nginx at ${NGINX_HOST}:${NGINX_PORT}..."
 
@@ -31,14 +32,16 @@ echo "[certbot] Issuing/validating certificate for ${DOMAIN} and www.${DOMAIN}..
 # Initial issuance (idempotent: if it already exists, ignore the error)
 certbot certonly --webroot -w "$WEBROOT" \
   --email "$LETSENCRYPT_EMAIL" --agree-tos --non-interactive \
+  --deploy-hook "touch $RELOAD_MARKER" \
   -d "$DOMAIN" -d "www.$DOMAIN" || true
 
 echo "[certbot] Entering renew loop..."
 
-# Periodic renewal: if it really renews, it runs the deploy-hook that reloads nginx
+# Periodic renewal: after a successful renewal, notify nginx through the shared
+# letsencrypt volume. The nginx container watches this marker and reloads itself.
 while :; do
   certbot renew --webroot -w "$WEBROOT" --quiet \
-    --deploy-hook "docker kill -s HUP orders_tracker_nginx_prod || true" \
+    --deploy-hook "touch $RELOAD_MARKER" \
     || true
   sleep 12h
 done
